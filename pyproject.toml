@@ -9,13 +9,22 @@ description = "Generic feed reader engine: RSS/Atom, index-page scrape+diff, and
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Kaan Sirin" }]
-requires-python = ">=3.10"
+# tomllib (stdlib TOML reader) requires 3.11+.
+requires-python = ">=3.11"
 keywords = ["rss", "atom", "feed", "reader", "readability", "scraping"]
 dependencies = [
-  # Filled in by the engine implementation. Likely: a feed parser + a
-  # readability/content-extraction lib + an HTTP client. Kept out of the
-  # reference vault consumer's hot path (vault stays stdlib).
+  # Feed parser (RSS/Atom), a readability/content-extraction lib, an HTTP
+  # client, and an HTML parser. All permissively licensed. Kept out of the
+  # reference vault consumer's hot path (the vault stays stdlib).
+  "feedparser>=6.0",        # BSD-2-Clause — RSS/Atom parsing
+  "readability-lxml>=0.8",  # Apache-2.0 — main-content extraction
+  "lxml[html_clean]>=5.0",  # BSD — HTML cleaning backend for readability
+  "beautifulsoup4>=4.12",   # MIT — HTML parsing / link + image walking
+  "requests>=2.31",         # Apache-2.0 — HTTP client
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.5"]
 
 [project.urls]
 Homepage = "https://github.com/kaan-sirin/reader-engine"

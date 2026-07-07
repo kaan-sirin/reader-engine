@@ -1,8 +1,8 @@
 """CLI entry point for reader-engine.
 
-This is a Phase 0 skeleton: the argument surface is defined and stable, but the
-command bodies are stubs. The engine implementation fills them in against the
-preserved-item contract (CONTRACT.md).
+The argument surface was fixed in the Phase 0 skeleton; the command bodies here
+delegate to :mod:`reader.engine`, which produces preserved-item folders per
+CONTRACT.md.
 """
 
 from __future__ import annotations
@@ -10,38 +10,91 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__
+from . import __version__, engine
+from .fetch import Fetcher, FetchError
 
 
-class NotImplementedCommand(Exception):
-    """Raised by stub command handlers until the engine is implemented."""
-
-
-def _stub(name: str) -> int:
-    raise NotImplementedCommand(
-        f"`reader {name}` is not implemented yet (Phase 0 skeleton). "
-        f"See CONTRACT.md for the output contract this command must satisfy."
+def _fetcher(args: argparse.Namespace) -> Fetcher:
+    return Fetcher(
+        min_interval=args.rate_limit,
+        respect_robots=not args.no_robots,
     )
 
 
 def cmd_add_feed(args: argparse.Namespace) -> int:
-    return _stub("add-feed")
+    src = engine.add_feed(args.sources, args.url, _fetcher(args))
+    print(f"added feed source {src.id!r}: {src.url}")
+    if src.title:
+        print(f"  title: {src.title}")
+    print(f"  registered in {args.sources}")
+    return 0
 
 
 def cmd_add_index(args: argparse.Namespace) -> int:
-    return _stub("add-index")
+    src = engine.add_index(args.sources, args.url, _fetcher(args))
+    print(f"added index source {src.id!r}: {src.url}")
+    if src.title:
+        print(f"  title: {src.title}")
+    print(f"  registered in {args.sources}")
+    return 0
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
-    return _stub("capture")
+    src, result = engine.capture(
+        args.sources, args.out, args.state, args.url, _fetcher(args)
+    )
+    if result and result.written:
+        print(f"captured {src.id!r} -> {result.path}")
+    else:
+        print(f"captured {src.id!r} ({result.folder_name if result else 'nothing'})")
+    return 0
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    return _stub("list")
+    rows = engine.list_sources(args.sources, args.state)
+    if not rows:
+        print(f"no sources registered in {args.sources}")
+        return 0
+    for row in rows:
+        s = row.source
+        flags = []
+        if not s.enabled:
+            flags.append("disabled")
+        if s.kind == "single":
+            flags.append("captured" if s.captured else "pending")
+        flag_str = f" [{', '.join(flags)}]" if flags else ""
+        print(f"{s.id}  ({s.kind}){flag_str}")
+        print(f"    url: {s.url}")
+        if s.title:
+            print(f"    title: {s.title}")
+        polled = row.last_polled or "never"
+        print(f"    last_polled: {polled}   seen: {row.seen_count}")
+    return 0
 
 
 def cmd_poll(args: argparse.Namespace) -> int:
-    return _stub("poll")
+    report = engine.poll(
+        args.sources,
+        args.out,
+        args.state,
+        source_id=args.source,
+        dry_run=args.dry_run,
+        fetcher=_fetcher(args),
+    )
+    prefix = "[dry-run] " if args.dry_run else ""
+    for rep in report.sources:
+        if rep.status == "ok":
+            n = len(rep.new_items)
+            print(f"{prefix}{rep.source_id} ({rep.kind}): {n} new")
+            for name in rep.new_items:
+                print(f"    + {name}")
+        else:
+            detail = rep.error or rep.note
+            line = f"{prefix}{rep.source_id} ({rep.kind}): {rep.status}"
+            print(f"{line} — {detail}" if detail else line)
+    verb = "would emit" if args.dry_run else "emitted"
+    print(f"{prefix}{verb} {report.total_new} new item(s)")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,6 +117,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--state",
         default="state",
         help="Directory for per-source poller state (default: state/).",
+    )
+    parser.add_argument(
+        "--rate-limit",
+        type=float,
+        default=1.0,
+        help="Minimum seconds between requests to the same host (default: 1.0).",
+    )
+    parser.add_argument(
+        "--no-robots",
+        action="store_true",
+        help="Do not consult robots.txt when crawling index pages.",
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
@@ -96,9 +160,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args) or 0)
-    except NotImplementedCommand as exc:
+    except (FetchError, ValueError) as exc:
         print(f"reader: {exc}", file=sys.stderr)
-        return 2
+        return 1
 
 
 if __name__ == "__main__":
