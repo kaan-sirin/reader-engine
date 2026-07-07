@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Engine runtime state / output (never committed)
+state/
+out/
+*.log
+
+# Local config (users provide their own)
+sources.toml
+!examples/sources.toml
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

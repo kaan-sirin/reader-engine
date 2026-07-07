@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "reader-engine"
+version = "0.1.0"
+description = "Generic feed reader engine: RSS/Atom, index-page scrape+diff, and single-URL capture into preserved-item folders on disk."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Kaan Sirin" }]
+requires-python = ">=3.10"
+keywords = ["rss", "atom", "feed", "reader", "readability", "scraping"]
+dependencies = [
+  # Filled in by the engine implementation. Likely: a feed parser + a
+  # readability/content-extraction lib + an HTTP client. Kept out of the
+  # reference vault consumer's hot path (vault stays stdlib).
+]
+
+[project.urls]
+Homepage = "https://github.com/kaan-sirin/reader-engine"
+Source = "https://github.com/kaan-sirin/reader-engine"
+
+[project.scripts]
+reader = "reader.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["reader"]

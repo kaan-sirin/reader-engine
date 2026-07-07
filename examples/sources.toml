@@ -1,0 +1,25 @@
+# Example source registry for reader-engine.
+# Copy to ./sources.toml and edit. `id` must be unique and stable.
+
+[[source]]
+id      = "simon-willison"
+kind    = "rss"                                       # rss | index | single
+url     = "https://simonwillison.net/atom/everything/"
+title   = "Simon Willison's Weblog"
+tags    = ["ai", "engineering"]
+enabled = true
+
+[[source]]
+id                 = "some-blog-no-feed"
+kind               = "index"                          # scrape + diff the archive page
+url                = "https://example.com/archive"
+title              = "Example Blog (no feed)"
+link_selector_hint = "article a, .post-list a"        # optional; generic fallback if absent
+enabled            = true
+
+[[source]]
+id       = "one-off-2026-07-06-xyz"
+kind     = "single"                                   # read-later; captured once, never polled
+url      = "https://example.com/some-essay"
+title    = "Some essay to read later"
+captured = false                                      # engine flips true after first capture
