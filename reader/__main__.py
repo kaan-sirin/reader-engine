@@ -8,6 +8,7 @@ CONTRACT.md.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__, engine
@@ -103,20 +104,22 @@ def build_parser() -> argparse.ArgumentParser:
         description="Follow RSS/Atom feeds, index pages, and single URLs; emit preserved-item folders.",
     )
     parser.add_argument("--version", action="version", version=f"reader-engine {__version__}")
+    # Paths default to CLI-friendly names but fall back to env so a host adapter
+    # (e.g. the vault) can point the engine at its own locations without flags.
     parser.add_argument(
         "--sources",
-        default="sources.toml",
-        help="Path to the source registry (default: sources.toml).",
+        default=os.environ.get("READER_CONFIG") or "sources.toml",
+        help="Path to the source registry (env: READER_CONFIG; default: sources.toml).",
     )
     parser.add_argument(
         "--out",
-        default="out",
-        help="Output directory for preserved-item folders (default: out/).",
+        default=os.environ.get("READER_STORE") or "out",
+        help="Output directory for preserved-item folders (env: READER_STORE; default: out/).",
     )
     parser.add_argument(
         "--state",
-        default="state",
-        help="Directory for per-source poller state (default: state/).",
+        default=os.environ.get("READER_STATE") or "state",
+        help="Directory for per-source poller state (env: READER_STATE; default: state/).",
     )
     parser.add_argument(
         "--rate-limit",

@@ -187,6 +187,36 @@ def test_subcommands_registered():
         assert hasattr(args, "func")
 
 
+def test_path_defaults_read_host_environment(monkeypatch, tmp_path):
+    config = tmp_path / "vault-sources.toml"
+    store = tmp_path / "vault-store"
+    state = tmp_path / "vault-state"
+    monkeypatch.setenv("READER_CONFIG", str(config))
+    monkeypatch.setenv("READER_STORE", str(store))
+    monkeypatch.setenv("READER_STATE", str(state))
+
+    args = build_parser().parse_args(["list"])
+
+    assert args.sources == str(config)
+    assert args.out == str(store)
+    assert args.state == str(state)
+
+
+def test_explicit_paths_override_host_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("READER_CONFIG", "env-sources.toml")
+    monkeypatch.setenv("READER_STORE", "env-store")
+    monkeypatch.setenv("READER_STATE", "env-state")
+    sources, out, state = _paths(tmp_path)
+
+    args = build_parser().parse_args(
+        ["--sources", sources, "--out", out, "--state", state, "list"]
+    )
+
+    assert args.sources == sources
+    assert args.out == out
+    assert args.state == state
+
+
 def test_module_invocation():
     proc = subprocess.run(
         [sys.executable, "-m", "reader", "--help"],
