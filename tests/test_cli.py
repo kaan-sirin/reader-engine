@@ -13,6 +13,8 @@ import json
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -21,8 +23,8 @@ import pytest
 from reader import SCHEMA
 from reader.__main__ import build_parser, main
 from reader.config import load_registry
-from reader.engine import add_feed, capture, list_sources, poll
-from reader.fetch import Fetcher
+from reader.engine import _struct_to_dt, add_feed, capture, list_sources, poll
+from reader.fetch import FetchError, Fetcher, FetchResult
 
 # 1x1 transparent PNG.
 PNG_BYTES = bytes.fromhex(
@@ -463,6 +465,89 @@ def test_rss_partial_failure_preserves_cursor(tmp_path, site, fetcher):
     second = poll(str(sources), out, state, fetcher=fetcher)
     assert second.total_new == 0
     assert len([p for p in out.iterdir() if p.is_dir()]) == 2
+
+
+def test_rss_parsed_timestamp_is_not_interpreted_as_local_time(monkeypatch):
+    parsed_utc = time.strptime("2026-07-06T20:00:00Z", "%Y-%m-%dT%H:%M:%SZ")
+
+    def local_time_conversion_must_not_be_used(_):
+        raise AssertionError("feedparser timestamps must not use local-time mktime")
+
+    monkeypatch.setattr("reader.engine.time.mktime", local_time_conversion_must_not_be_used)
+
+    assert _struct_to_dt(parsed_utc) == datetime(2026, 7, 6, 20, 0, tzinfo=timezone.utc)
+
+
+def test_rss_retries_failed_entry_before_committing_validators(tmp_path):
+    feed_url = "https://feed.example/feed.xml"
+    article_url = "https://feed.example/retry-me.html"
+    etag = '"feed-v1"'
+    feed = f"""<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Retry feed</title>
+  <entry>
+    <title>Retry me</title><link href="{article_url}"/>
+    <id>tag:test,2026:/retry-me</id>
+  </entry>
+</feed>
+""".encode()
+    article = (
+        "<html><body><article><h1>Retry me</h1>"
+        f"<p>{PARA}</p><p>{PARA}</p><p>{PARA}</p>"
+        "</article></body></html>"
+    ).encode()
+
+    class ConditionalFeedFetcher:
+        def __init__(self):
+            self.article_is_available = False
+            self.feed_etags: list[str | None] = []
+
+        def get(self, url, *, etag=None, last_modified=None, check_robots=False):
+            if url == feed_url:
+                self.feed_etags.append(etag)
+                if etag == '"feed-v1"':
+                    return FetchResult(url=url, status_code=304, content=b"", headers={})
+                return FetchResult(
+                    url=url, status_code=200, content=feed, headers={"ETag": '"feed-v1"'},
+                )
+            if url == article_url:
+                if not self.article_is_available:
+                    raise FetchError("temporary article failure")
+                return FetchResult(
+                    url=url, status_code=200, content=article,
+                    headers={"Content-Type": "text/html"},
+                )
+            raise AssertionError(f"unexpected URL: {url}")
+
+    sources = tmp_path / "sources.toml"
+    sources.write_text(
+        "[[source]]\n"
+        'id = "retry"\n'
+        'kind = "rss"\n'
+        f'url = "{feed_url}"\n'
+        "enabled = true\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    state = tmp_path / "state"
+    fetcher = ConditionalFeedFetcher()
+
+    first = poll(str(sources), out, state, fetcher=fetcher)
+    assert first.total_new == 0
+    assert json.loads((state / "retry.json").read_text())["etag"] is None
+
+    # The feed has not changed, but the first failure must leave validators
+    # uncommitted so the article is retried instead of receiving a 304.
+    fetcher.article_is_available = True
+    second = poll(str(sources), out, state, fetcher=fetcher)
+    assert second.total_new == 1
+    assert fetcher.feed_etags == [None, None]
+    assert json.loads((state / "retry.json").read_text())["etag"] == etag
+
+    # Once every candidate is preserved, conditional revalidation resumes.
+    third = poll(str(sources), out, state, fetcher=fetcher)
+    assert third.sources[0].status == "not_modified"
+    assert fetcher.feed_etags == [None, None, etag]
 
 
 def test_folder_names_are_unique_on_collision(tmp_path, fetcher):

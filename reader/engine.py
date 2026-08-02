@@ -77,7 +77,10 @@ def _struct_to_dt(st: time.struct_time | None) -> datetime | None:
     if not st:
         return None
     try:
-        return datetime.fromtimestamp(time.mktime(st), tz=timezone.utc)
+        # feedparser's *_parsed values are UTC struct_times.  ``mktime``
+        # interprets them as local time, which shifts a feed's timestamps on
+        # hosts outside UTC.  Build an explicitly UTC datetime instead.
+        return datetime(*st[:6], tzinfo=timezone.utc)
     except (OverflowError, ValueError):
         return None
 
@@ -247,15 +250,13 @@ def _poll_rss(fetcher, out_dir, source, state, rep, dry_run):
     if result.not_modified:
         rep.status = "not_modified"
         return
-    if not dry_run:
-        state.etag = result.etag or state.etag
-        state.last_modified = result.last_modified or state.last_modified
 
     parsed = feedparser.parse(result.content)
     feed_title = parsed.feed.get("title") if parsed.get("feed") else None
     if feed_title and not source.title:
         source.title = feed_title  # cosmetic; not persisted here
 
+    all_candidates_handled = True
     for entry in parsed.entries:
         link = entry.get("link")
         guid = _entry_guid(entry)
@@ -277,7 +278,9 @@ def _poll_rss(fetcher, out_dir, source, state, rep, dry_run):
         except FetchError as exc:
             # One unreachable article must not abort the whole feed (which would
             # discard the cursor and re-emit already-written items next poll).
-            # Leave the guid unseen so a later poll can retry it.
+            # Leave the guid and feed validators unchanged so a later poll can
+            # retry it even when the feed itself has not changed.
+            all_candidates_handled = False
             rep.note = (rep.note or "") + f"skip {post.url}: {exc}; "
             continue
         pres = preserve(
@@ -289,6 +292,14 @@ def _poll_rss(fetcher, out_dir, source, state, rep, dry_run):
             state.seen_guids.add(guid)
             if post.url:
                 state.seen_urls.add(post.url)
+
+    # A conditional GET only protects us when every unseen entry was handled.
+    # Otherwise keeping the prior validators forces a full feed response next
+    # time, allowing the failed entry to be retried without duplicating the
+    # already-seen entries.
+    if not dry_run and all_candidates_handled:
+        state.etag = result.etag or state.etag
+        state.last_modified = result.last_modified or state.last_modified
 
 
 def _poll_index(fetcher, out_dir, source, state, rep, dry_run):
